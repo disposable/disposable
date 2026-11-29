@@ -107,8 +107,6 @@ ke.com
 # expires on: 2026-12-07
 taylorventuresllc.com
 # expires on: 2026-12-07
-faktionlabs.com
-# expires on: 2026-12-07
 shopeeboost.com
 # expires on: 2026-12-07
 apleo.com
@@ -118,7 +116,5 @@ ecmail.com
 waroengkuy.com
 # expires on: 2026-12-07
 waroengin.com
-# expires on: 2026-12-14
-zobi.com
 # expires on: 2027-01-28
 it.com
