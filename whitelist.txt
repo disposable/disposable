@@ -118,3 +118,5 @@ waroengkuy.com
 waroengin.com
 # expires on: 2027-01-28
 it.com
+# expires on: 2027-02-04
+dejavu.moe
