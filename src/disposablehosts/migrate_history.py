@@ -50,7 +50,7 @@ def _snapshot(conn: duckdb.DuckDBPyConnection) -> dict:
     ]
     snapshot = {}
     for table in tables:
-        count = conn.execute(f"SELECT count(*) FROM main.{_sql_identifier(table)}").fetchone()[0]
+        count = conn.execute(f"SELECT count(*) FROM main.{_sql_identifier(table)}").fetchone()[0]  # nosec B608 - table names come from information_schema and are escaped by _sql_identifier
         columns = tuple(
             conn.execute(
                 """
