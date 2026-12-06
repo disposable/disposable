@@ -113,8 +113,12 @@ class DomainHistory:
         self._conn.execute("BEGIN")
         self._conn.execute("DROP TABLE IF EXISTS current_domains")
         self._conn.execute("CREATE TEMP TABLE current_domains (source VARCHAR NOT NULL, domain VARCHAR NOT NULL)")
+        self._conn.execute("DROP TABLE IF EXISTS current_sources")
+        self._conn.execute("CREATE TEMP TABLE current_sources (source VARCHAR NOT NULL)")
         if rows:
             self._conn.executemany("INSERT INTO current_domains VALUES (?, ?)", rows)
+        if seen:
+            self._conn.executemany("INSERT INTO current_sources VALUES (?)", [(src,) for src in seen])
 
         # 1. Insert truly new domains
         self._conn.execute(
@@ -153,7 +157,7 @@ class DomainHistory:
             """
             UPDATE domain_history SET retired_at = $1
             WHERE retired_at IS NULL
-            AND source IN (SELECT DISTINCT source FROM current_domains)
+            AND source IN (SELECT source FROM current_sources)
             AND (source, domain) NOT IN (SELECT source, domain FROM current_domains)
             """,
             [now],

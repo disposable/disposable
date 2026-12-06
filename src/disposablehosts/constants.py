@@ -15,6 +15,7 @@ SHA1_RE = re.compile(r"^[a-fA-F0-9]{40}")
 DISPOSABLE_WHITELIST_URL = "https://raw.githubusercontent.com/disposable/disposable/master/whitelist.txt"
 DISPOSABLE_GREYLIST_URL = "https://raw.githubusercontent.com/disposable/disposable/master/greylist.txt"
 MAILSERVICES_URL = "https://raw.githubusercontent.com/disposable/static-disposable-lists/master/mailservices.json"
+DISPOSABLE_MAIL_HOSTS_URL = "https://raw.githubusercontent.com/disposable/static-disposable-lists/master/disposable-mail-hosts.json"
 
 
 def generate_random_string(length: int) -> str:
