@@ -8,7 +8,7 @@ import logging
 import os
 import re
 import time
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union, cast
 from urllib.parse import urlparse
 
 import httpx
@@ -30,7 +30,7 @@ from .sources.file import fetch_file_source
 from .sources.http import fetch_http_source
 from .sources.websocket import fetch_websocket_source
 from .utils.dns import fetch_MX
-from .utils.mx_fingerprint import MXFingerprint, compile_mx_fingerprints, fetch_mx_endpoints, match_mx_fingerprints
+from .utils.mx_fingerprint import MXFingerprint, compile_mx_fingerprints, fetch_mx_endpoints, fingerprint_source_url, match_mx_fingerprints
 
 
 class DeltaCheckError(RuntimeError):
@@ -231,7 +231,6 @@ class disposableHostGenerator:
         self.source_map: Dict[str, Union[Set[str], List[str]]] = {}
         self.domain_seen: Dict[str, Set[str]] = {}
         self.mx_fingerprint_matches: Dict[str, Set[str]] = {}
-        self._mx_fingerprinting_ran = False
 
         retention_days = self.options.get("retention_days")
         self.retention_days = 30 if retention_days is None else int(retention_days)
@@ -1396,7 +1395,6 @@ class disposableHostGenerator:
         resolves - rotation no longer depends on upstream list membership.
         """
         self.mx_fingerprint_matches = {}
-        self._mx_fingerprinting_ran = False
         if not self._mx_fingerprinting_should_run():
             return
 
@@ -1427,9 +1425,11 @@ class disposableHostGenerator:
         matched_domains = set(matches)
         self.mx_fingerprint_matches = matches
         self.domain_seen[DISPOSABLE_MAIL_HOSTS_URL] = matched_domains
-        if matched_domains:
-            self.source_map[DISPOSABLE_MAIL_HOSTS_URL] = matched_domains
-        self._mx_fingerprinting_ran = True
+        for domain, providers in matches.items():
+            for provider in providers:
+                source_url = fingerprint_source_url(provider)
+                provider_domains = cast(Set[str], self.source_map.setdefault(source_url, set()))
+                provider_domains.add(domain)
         self._record_mx_fingerprint_history(matched_domains)
         logging.info("MX fingerprinting matched %s domain(s)", len(matched_domains))
 

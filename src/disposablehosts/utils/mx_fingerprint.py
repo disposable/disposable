@@ -18,9 +18,11 @@ import ipaddress
 import logging
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Tuple
+from urllib.parse import quote
 
 import dns.rdatatype
 
+from ..constants import DISPOSABLE_MAIL_HOSTS_URL
 from .dns import resolve_DNS_cached
 
 
@@ -33,6 +35,11 @@ SHARED_MX_INFRA_SUFFIXES = (
 )
 
 PROVIDER_SPECIFIC_SHARED_SUFFIXES = ("mail.protection.outlook.com",)
+
+
+def fingerprint_source_url(provider: str) -> str:
+    """Source-map attribution URL for one fingerprint provider."""
+    return f"{DISPOSABLE_MAIL_HOSTS_URL}#{quote(provider, safe='')}"
 
 
 @dataclass(frozen=True)
@@ -165,7 +172,7 @@ def match_mx_fingerprints(endpoints: Iterable[MXEndpoint], fingerprints: Iterabl
             if _suffix_mx_match(host, fingerprint):
                 matches.add(fingerprint.provider)
                 continue
-            if any(_ip_matches(address, fingerprint) for address in addresses):
+            if not is_shared_infra_host(host) and any(_ip_matches(address, fingerprint) for address in addresses):
                 matches.add(fingerprint.provider)
     return matches
 

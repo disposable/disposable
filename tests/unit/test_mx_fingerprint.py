@@ -9,6 +9,7 @@ from disposablehosts.history import DomainHistory
 from disposablehosts.utils.mx_fingerprint import (
     MXEndpoint,
     compile_mx_fingerprints,
+    fingerprint_source_url,
     match_mx_fingerprints,
 )
 
@@ -51,6 +52,15 @@ class TestMXFingerprintMatching:
         endpoints = _match("route1.mx.cloudflare.net", ["198.51.100.10"])
         assert match_mx_fingerprints(endpoints, fingerprints) == set()
 
+    def test_shared_mx_ip_never_matches_ip_only_fingerprint(self):
+        fingerprints = compile_mx_fingerprints({"dedicated.example": {"ip_addresses": ["198.51.100.10"]}})
+        endpoints = _match("route1.mx.cloudflare.net", ["198.51.100.10"])
+        assert match_mx_fingerprints(endpoints, fingerprints) == set()
+
+    def test_hostname_matching_normalizes_case_and_trailing_dots(self):
+        fingerprints = compile_mx_fingerprints({"jabmag.com": {"mx_hosts": ["MAIL.JabMag.com."]}})
+        assert match_mx_fingerprints(_match("mail.jabmag.COM."), fingerprints) == {"jabmag.com"}
+
     def test_provider_specific_shared_mx_matches_but_ip_does_not(self):
         fingerprints = compile_mx_fingerprints({
             "tempgbox.net": {
@@ -86,7 +96,7 @@ class TestGeneratorMXFingerprinting:
         gen._apply_mx_fingerprinting()
 
         assert gen.mx_fingerprint_matches == {"member-example.com": {"jabmag.com"}}
-        assert gen.source_map[DISPOSABLE_MAIL_HOSTS_URL] == {"member-example.com"}
+        assert gen.source_map[fingerprint_source_url("jabmag.com")] == {"member-example.com"}
         assert gen.domain_seen[DISPOSABLE_MAIL_HOSTS_URL] == {"member-example.com"}
 
     @patch("disposablehosts.generator.fetch_mx_endpoints")
@@ -120,7 +130,7 @@ class TestGeneratorMXFingerprinting:
         gen._apply_mx_fingerprinting()
 
         assert gen.mx_fingerprint_matches == {}
-        assert DISPOSABLE_MAIL_HOSTS_URL not in gen.source_map
+        assert fingerprint_source_url("jabmag.com") not in gen.source_map
         mock_fetch.assert_not_called()
 
     @patch("disposablehosts.generator.fetch_mx_endpoints")
