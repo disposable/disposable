@@ -17,6 +17,24 @@ def main() -> None:
         help="validate if valid MX / A record is present for hosts",
     )
     parser.add_argument(
+        "--mx-fingerprinting",
+        action="store_true",
+        dest="mx_fingerprinting",
+        default=None,
+        help="enable disposable MX-backend fingerprinting (default: enabled with --dns-verify)",
+    )
+    parser.add_argument(
+        "--no-mx-fingerprinting",
+        action="store_false",
+        dest="mx_fingerprinting",
+        help="disable disposable MX-backend fingerprinting",
+    )
+    parser.add_argument(
+        "--mx-fingerprint-file",
+        dest="mx_fingerprint_file",
+        help="local disposable-mail-hosts.json fingerprint file (default: fetch managed remote file)",
+    )
+    parser.add_argument(
         "--source-map",
         action="store_true",
         dest="source_map",

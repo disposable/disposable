@@ -166,7 +166,7 @@ class TestGenerate:
     def test_generate_success(self, mock_log, mock_verify, mock_apply, mock_fetch):
         """Test successful generation."""
         mock_log.return_value = True
-        gen = disposableHostGenerator()
+        gen = disposableHostGenerator({"max_delta_ratio": 0})
         result = gen.generate()
         assert result is True
 
@@ -177,7 +177,7 @@ class TestGenerate:
     def test_generate_no_changes(self, mock_log, mock_verify, mock_apply, mock_fetch):
         """Test generation with no changes."""
         mock_log.return_value = False
-        gen = disposableHostGenerator()
+        gen = disposableHostGenerator({"max_delta_ratio": 0})
         result = gen.generate()
         assert result is False
 
@@ -192,7 +192,7 @@ class TestGenerateFlowExtended:
     def test_generate_with_changes(self, mock_log, mock_verify, mock_apply, mock_fetch):
         """Test generate when there are changes."""
         mock_log.return_value = True
-        gen = disposableHostGenerator()
+        gen = disposableHostGenerator({"max_delta_ratio": 0})
         result = gen.generate()
         assert result is True
 
@@ -203,6 +203,6 @@ class TestGenerateFlowExtended:
     def test_generate_no_changes_returns_false(self, mock_log, mock_verify, mock_apply, mock_fetch):
         """Test generate returns False when no changes."""
         mock_log.return_value = False
-        gen = disposableHostGenerator()
+        gen = disposableHostGenerator({"max_delta_ratio": 0})
         result = gen.generate()
         assert result is False

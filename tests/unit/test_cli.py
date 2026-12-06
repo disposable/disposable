@@ -55,6 +55,35 @@ class TestCLIArguments:
 
     @patch("disposablehosts.cli.disposableHostGenerator")
     @patch("disposablehosts.cli.sys.exit")
+    def test_main_with_mx_fingerprinting_options(self, mock_exit, mock_generator_class):
+        """Test MX fingerprinting CLI flags."""
+        mock_generator = MagicMock()
+        mock_generator.generate.return_value = True
+        mock_generator_class.return_value = mock_generator
+
+        with patch.object(sys, "argv", ["disposable", "--mx-fingerprinting", "--mx-fingerprint-file", "fp.json"]):
+            main()
+
+        call_args = mock_generator_class.call_args[0][0]
+        assert call_args.get("mx_fingerprinting") is True
+        assert call_args.get("mx_fingerprint_file") == "fp.json"
+
+    @patch("disposablehosts.cli.disposableHostGenerator")
+    @patch("disposablehosts.cli.sys.exit")
+    def test_main_with_no_mx_fingerprinting(self, mock_exit, mock_generator_class):
+        """Test disabling MX fingerprinting."""
+        mock_generator = MagicMock()
+        mock_generator.generate.return_value = True
+        mock_generator_class.return_value = mock_generator
+
+        with patch.object(sys, "argv", ["disposable", "--no-mx-fingerprinting"]):
+            main()
+
+        call_args = mock_generator_class.call_args[0][0]
+        assert call_args.get("mx_fingerprinting") is False
+
+    @patch("disposablehosts.cli.disposableHostGenerator")
+    @patch("disposablehosts.cli.sys.exit")
     def test_main_with_source_map(self, mock_exit, mock_generator_class):
         """Test main with --source-map flag."""
         mock_generator = MagicMock()

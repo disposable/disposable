@@ -17,6 +17,7 @@ from websocket import create_connection
 
 from .constants import (
     DISPOSABLE_GREYLIST_URL,
+    DISPOSABLE_MAIL_HOSTS_URL,
     DISPOSABLE_WHITELIST_URL,
     DOMAIN_RE,
     DOMAIN_SEARCH_RE,
@@ -29,6 +30,7 @@ from .sources.file import fetch_file_source
 from .sources.http import fetch_http_source
 from .sources.websocket import fetch_websocket_source
 from .utils.dns import fetch_MX
+from .utils.mx_fingerprint import MXFingerprint, compile_mx_fingerprints, fetch_mx_endpoints, match_mx_fingerprints
 
 
 class DeltaCheckError(RuntimeError):
@@ -228,6 +230,8 @@ class disposableHostGenerator:
         self.maintained_whitelist: Set[str] = set()
         self.source_map: Dict[str, Union[Set[str], List[str]]] = {}
         self.domain_seen: Dict[str, Set[str]] = {}
+        self.mx_fingerprint_matches: Dict[str, Set[str]] = {}
+        self._mx_fingerprinting_ran = False
 
         retention_days = self.options.get("retention_days")
         self.retention_days = 30 if retention_days is None else int(retention_days)
@@ -1338,6 +1342,97 @@ class disposableHostGenerator:
         """
         return bool(source.get("retain", False))
 
+    def _mx_fingerprinting_enabled(self) -> bool:
+        """Whether MX fingerprinting is enabled.
+
+        DNS fingerprinting piggybacks on ``--dns-verify`` by default because it
+        needs the same MX/A lookups. It can be forced on or off with the
+        ``mx_fingerprinting`` option.
+        """
+        setting = self.options.get("mx_fingerprinting")
+        if setting is None:
+            return bool(self.options.get("dns_verify"))
+        return bool(setting)
+
+    def _mx_fingerprinting_should_run(self) -> bool:
+        """Whether this is a representative full run for fingerprint updates."""
+        if not self._mx_fingerprinting_enabled():
+            return False
+        if self.options.get("src_filter") or self.options.get("skip_src") or self.options.get("skip_scrape"):
+            return False
+        return True
+
+    def _load_mx_fingerprints(self) -> Tuple[MXFingerprint, ...]:
+        """Load and compile disposable-mail-hosts fingerprint data."""
+        try:
+            fingerprint_file = self.options.get("mx_fingerprint_file")
+            if fingerprint_file:
+                data = fetch_file_source(str(fingerprint_file), ignore_not_exists=False)
+            else:
+                data = fetch_http_source(DISPOSABLE_MAIL_HOSTS_URL, {}, 5, max_retry=int(self.options.get("max_retry", 1)))
+            raw = json.loads(data.decode("utf-8"))
+            if not isinstance(raw, dict):
+                logging.warning("MX fingerprint data is not a JSON object")
+                return ()
+            return compile_mx_fingerprints(raw)
+        except Exception as err:
+            logging.warning("Failed to load MX fingerprint data: %s", err)
+            return ()
+
+    def _record_mx_fingerprint_history(self, matched_domains: Set[str]) -> None:
+        """Reconcile the fingerprint pseudo-source in the retention database."""
+        if not self.retention_days:
+            return
+        path = os.path.join(os.path.dirname(self.out_file) or ".", "history.duckdb")
+        with DomainHistory(path, self.retention_days) as history:
+            history.reconcile({DISPOSABLE_MAIL_HOSTS_URL: matched_domains})
+
+    def _apply_mx_fingerprinting(self) -> None:
+        """Attribute final candidate domains to disposable MX backends.
+
+        Matches are written to the source map and reconciled as a retained
+        pseudo-source. Because retained domains are scanned again in later
+        runs, coverage persists only while the provider fingerprint still
+        resolves - rotation no longer depends on upstream list membership.
+        """
+        self.mx_fingerprint_matches = {}
+        self._mx_fingerprinting_ran = False
+        if not self._mx_fingerprinting_should_run():
+            return
+
+        fingerprints = self._load_mx_fingerprints()
+        if not fingerprints:
+            return
+
+        nameservers, dnsport, dns_timeout = self._get_dns_options()
+        dns_threads = self.options.get("dns_threads", 1)
+        if not isinstance(dns_threads, int) or dns_threads < 1:
+            dns_threads = 1
+
+        matches: Dict[str, Set[str]] = {}
+        candidates = sorted(self.domains)
+        if candidates:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=dns_threads) as executor:
+                futures = [executor.submit(fetch_mx_endpoints, domain, nameservers, dnsport, dns_timeout) for domain in candidates]
+                for future in concurrent.futures.as_completed(futures):
+                    try:
+                        domain, endpoints = future.result()
+                    except Exception as err:  # nosec B112 - fingerprinting must not abort generation
+                        logging.debug("MX fingerprint lookup failed: %s", err)
+                        continue
+                    providers = match_mx_fingerprints(endpoints, fingerprints)
+                    if providers:
+                        matches[domain] = providers
+
+        matched_domains = set(matches)
+        self.mx_fingerprint_matches = matches
+        self.domain_seen[DISPOSABLE_MAIL_HOSTS_URL] = matched_domains
+        if matched_domains:
+            self.source_map[DISPOSABLE_MAIL_HOSTS_URL] = matched_domains
+        self._mx_fingerprinting_ran = True
+        self._record_mx_fingerprint_history(matched_domains)
+        logging.info("MX fingerprinting matched %s domain(s)", len(matched_domains))
+
     def _apply_retention(self) -> None:
         """Reconcile this run into the history DB and merge retained domains.
 
@@ -1354,6 +1449,9 @@ class disposableHostGenerator:
         path = os.path.join(os.path.dirname(self.out_file) or ".", "history.duckdb")
         retain_srcs = {str(s["src"]) for s in self.sources if self._source_retains(s)}
         configured_srcs = {str(s["src"]) for s in self.sources}
+        if self._mx_fingerprinting_should_run():
+            retain_srcs.add(DISPOSABLE_MAIL_HOSTS_URL)
+            configured_srcs.add(DISPOSABLE_MAIL_HOSTS_URL)
         with DomainHistory(path, self.retention_days) as history:
             history.reconcile(self.domain_seen)
             injectable = history.injectable_domains(retain_srcs, configured_srcs)
@@ -1544,6 +1642,7 @@ class disposableHostGenerator:
         self._fetch_sources()
         self._apply_retention()
         self._apply_whitelist()
+        self._apply_mx_fingerprinting()
         self._verify_mx_records()
         changed = self._log_generation_results()
         self._enforce_max_delta()
