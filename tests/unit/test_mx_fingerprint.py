@@ -115,7 +115,7 @@ class TestGeneratorMXFingerprinting:
         second.sources = []
         second._apply_retention()
 
-        assert "member-example.com" in second.domains
+        assert second.domains == {"member-example.com"}
 
     @patch("disposablehosts.generator.fetch_mx_endpoints")
     def test_whitelisted_domains_are_not_attributed(self, mock_fetch, tmp_path):
