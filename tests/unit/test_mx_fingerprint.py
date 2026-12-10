@@ -3,15 +3,32 @@
 import json
 from unittest.mock import patch
 
+import dns.rdatatype
+
 from disposablehosts.constants import DISPOSABLE_MAIL_HOSTS_URL
 from disposablehosts.generator import disposableHostGenerator
 from disposablehosts.history import DomainHistory
 from disposablehosts.utils.mx_fingerprint import (
     MXEndpoint,
     compile_mx_fingerprints,
+    fetch_mx_endpoints,
     fingerprint_source_url,
     match_mx_fingerprints,
 )
+
+
+def _mx_answer(*hosts):
+    """Fake successful MX resolution carrying the given exchange hosts."""
+    records = []
+    for host in hosts:
+        exchange = type("Exchange", (), {"to_text": lambda self, host=host: host})()
+        records.append(type("Record", (), {"exchange": exchange})())
+    return type("Answer", (), {"rrset": records})()
+
+
+def _a_answer(*ips):
+    """Fake successful A resolution - iterated directly by the resolver code."""
+    return [type("Record", (), {"address": ip})() for ip in ips]
 
 
 def _fingerprints(tmp_path, data):
@@ -73,6 +90,89 @@ class TestMXFingerprintMatching:
 
         other_customer_same_ip = _match("other-customer.mail.protection.outlook.com", ["52.101.144.3"])
         assert match_mx_fingerprints(other_customer_same_ip, fingerprints) == set()
+
+
+class TestFetchMXEndpoints:
+    """Endpoint resolution: explicit MX, implicit MX fallback, null MX."""
+
+    @patch("disposablehosts.utils.mx_fingerprint.resolve_DNS_cached")
+    def test_explicit_mx_endpoints_include_host_addresses(self, mock_resolve):
+        def fake(host, rdtype, *_args):
+            if rdtype == dns.rdatatype.MX:
+                return _mx_answer("mail.provider.example")
+            return _a_answer("198.51.100.23")
+
+        mock_resolve.side_effect = fake
+        domain, endpoints = fetch_mx_endpoints("candidate.example")
+        assert domain == "candidate.example"
+        assert endpoints == (MXEndpoint("mail.provider.example", frozenset({"198.51.100.23"})),)
+
+    @patch("disposablehosts.utils.mx_fingerprint.resolve_DNS_cached")
+    def test_null_mx_never_falls_back(self, mock_resolve):
+        """A null MX record (RFC 7505) means no mail, even when an A record exists."""
+
+        def fake(host, rdtype, *_args):
+            if rdtype == dns.rdatatype.MX:
+                return _mx_answer(".")
+            return _a_answer("198.51.100.23")
+
+        mock_resolve.side_effect = fake
+        _, endpoints = fetch_mx_endpoints("nomail.example")
+        assert endpoints == ()
+
+    @patch("disposablehosts.utils.mx_fingerprint.resolve_DNS_cached")
+    def test_implicit_mx_fallback_uses_domain_a_record(self, mock_resolve):
+        """With no MX defined (NODATA), the domain itself becomes the endpoint."""
+
+        def fake(host, rdtype, *_args):
+            if rdtype == dns.rdatatype.MX:
+                return "no answer section"
+            return _a_answer("203.0.113.7")
+
+        mock_resolve.side_effect = fake
+        _, endpoints = fetch_mx_endpoints("implicit.example")
+        assert endpoints == (MXEndpoint("implicit.example", frozenset({"203.0.113.7"})),)
+
+    @patch("disposablehosts.utils.mx_fingerprint.resolve_DNS_cached")
+    def test_implicit_mx_without_a_record_yields_nothing(self, mock_resolve):
+        def fake(host, rdtype, *_args):
+            if rdtype == dns.rdatatype.MX:
+                return "no answer section"
+            return "no answer section"
+
+        mock_resolve.side_effect = fake
+        _, endpoints = fetch_mx_endpoints("dead.example")
+        assert endpoints == ()
+
+    @patch("disposablehosts.utils.mx_fingerprint.resolve_DNS_cached")
+    def test_nxdomain_falls_back_but_finds_nothing(self, mock_resolve):
+        mock_resolve.return_value = "resolved but no entry"
+        _, endpoints = fetch_mx_endpoints("nonexistent.example")
+        assert endpoints == ()
+
+    @patch("disposablehosts.utils.mx_fingerprint.resolve_DNS_cached")
+    def test_transient_failure_does_not_fall_back(self, mock_resolve):
+        """Timeout leaves routing unknown - the A fallback must not engage."""
+
+        def fake(host, rdtype, *_args):
+            if rdtype == dns.rdatatype.MX:
+                return "timeout"
+            raise AssertionError("A lookup must not be attempted after transient MX failure")
+
+        mock_resolve.side_effect = fake
+        _, endpoints = fetch_mx_endpoints("flaky.example")
+        assert endpoints == ()
+
+    @patch("disposablehosts.utils.mx_fingerprint.resolve_DNS_cached")
+    def test_mx_host_with_failed_address_resolution_keeps_empty_addresses(self, mock_resolve):
+        def fake(host, rdtype, *_args):
+            if rdtype == dns.rdatatype.MX:
+                return _mx_answer("mail.provider.example")
+            return "timeout"
+
+        mock_resolve.side_effect = fake
+        _, endpoints = fetch_mx_endpoints("candidate.example")
+        assert endpoints == (MXEndpoint("mail.provider.example", frozenset()),)
 
 
 class TestGeneratorMXFingerprinting:
