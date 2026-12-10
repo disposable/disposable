@@ -751,6 +751,38 @@ class TestCustomSources:
         mock_get.return_value = type("R", (), {"json": lambda s: {"error": "x"}})()
         assert gen._processBoomlify() is None
 
+    @patch("disposablehosts.generator.httpx.get")
+    def test_process_tempmail_fish(self, mock_get):
+        """TempmailFish source reads the pool and drops masked premium entries."""
+        gen = disposableHostGenerator()
+        mock_get.return_value = type(
+            "R",
+            (),
+            {
+                "json": lambda s: [
+                    {"domain": "Clearbeam.pro", "isPremium": False},
+                    {"domain": "calmriver.info", "isPremium": False},
+                    {"domain": "coo***er.com", "isPremium": True},
+                    {"domain": 42, "isPremium": False},
+                    {"isPremium": False},
+                    "not-a-dict",
+                ]
+            },
+        )()
+        assert gen._processTempmailFish() == ["calmriver.info", "clearbeam.pro"]
+
+    @patch("disposablehosts.generator.httpx.get")
+    def test_process_tempmail_fish_failure(self, mock_get):
+        """TempmailFish source returns None on request failure or bad payload."""
+        gen = disposableHostGenerator()
+        mock_get.side_effect = Exception("boom")
+        assert gen._processTempmailFish() is None
+        mock_get.side_effect = None
+        mock_get.return_value = type("R", (), {"json": lambda s: {"error": "x"}})()
+        assert gen._processTempmailFish() is None
+        mock_get.return_value = type("R", (), {"json": lambda s: [{"domain": "coo***er.com", "isPremium": True}]})()
+        assert gen._processTempmailFish() is None
+
     @patch("disposablehosts.generator.httpx.post")
     def test_process_fiveminmail(self, mock_post):
         """FiveMinMail source extracts the domain from a generated address."""
