@@ -1384,10 +1384,23 @@ class disposableHostGenerator:
         return bool(setting)
 
     def _mx_fingerprinting_should_run(self) -> bool:
-        """Whether this is a representative full run for fingerprint updates."""
+        """Whether this is a representative full run for fingerprint updates.
+
+        Only ``--src`` subset runs are non-representative: they narrow the
+        candidate set to a single source, so reconciling the fingerprint
+        pseudo-source from them would spuriously retire everything else.
+
+        ``--skip-src``/``--skip-scrape`` must NOT block fingerprinting: they
+        are part of the stable production invocation, so every run has the
+        same shape and cross-run reconcile comparisons stay consistent.
+        Domains of skipped sources are also re-injected by their own source
+        retention before the scan, which re-matches them while their MX
+        fingerprint still resolves. Blocking on these flags permanently
+        disables fingerprinting in production.
+        """
         if not self._mx_fingerprinting_enabled():
             return False
-        if self.options.get("src_filter") or self.options.get("skip_src") or self.options.get("skip_scrape"):
+        if self.options.get("src_filter"):
             return False
         return True
 
