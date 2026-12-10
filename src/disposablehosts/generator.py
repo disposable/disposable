@@ -103,6 +103,7 @@ class disposableHostGenerator:
         {"type": "custom", "src": "Emailnator", "scrape": True, "retain": True},
         {"type": "custom", "src": "TmpAl", "retain": True},
         {"type": "custom", "src": "Boomlify", "retain": True},
+        {"type": "custom", "src": "TempmailFish", "retain": True},
         {"type": "custom", "src": "FiveMinMail", "scrape": True, "retain": True},
         {"type": "custom", "src": "Mailper", "retain": True},
         {"type": "custom", "src": "KukuLu", "retain": True},
@@ -921,6 +922,35 @@ class disposableHostGenerator:
             return sorted(domains) or None
         except Exception as e:
             logging.warning("Failed to fetch boomlify.com domains: %s", e)
+            return None
+
+    def _processTempmailFish(self) -> Optional[List[str]]:
+        """Fetch the public domain pool of tempmail.fish.
+
+        The temp-mail service exposes its domain catalog unauthenticated via
+        GET https://api.tempmail.fish/emails/domains - a JSON array of objects
+        carrying ``domain`` plus an ``isPremium`` flag. Premium entries are
+        masked by the API (``coo***er.com``) and filtered out here. Pool
+        members rotate (clearbeam.pro, calmriver.info, frostypeak.info at
+        implementation time), so the source is retained to keep rotated-out
+        members covered.
+
+        Returns:
+            List of pool domains, or None on failure.
+        """
+        try:
+            res = httpx.get(
+                "https://api.tempmail.fish/emails/domains",
+                headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0"},
+                timeout=15,
+            ).json()
+            if not isinstance(res, list):
+                logging.warning("tempmail.fish /emails/domains returned %s", type(res).__name__)
+                return None
+            domains = {str(e["domain"]).lower() for e in res if isinstance(e, dict) and isinstance(e.get("domain"), str) and "*" not in e["domain"]}
+            return sorted(domains) or None
+        except Exception as e:
+            logging.warning("Failed to fetch tempmail.fish domains: %s", e)
             return None
 
     def _processFiveMinMail(self) -> Optional[List[str]]:
