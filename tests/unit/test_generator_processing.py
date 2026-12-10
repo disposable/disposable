@@ -876,3 +876,51 @@ class TestCustomSources:
         monkeypatch.setenv("DUSTMAIL_API_KEY", "dm_live_test")
         gen2 = disposableHostGenerator()
         assert any(s.get("src") == "Dustmail" for s in gen2.sources)
+
+    @patch("disposablehosts.generator.httpx.get")
+    def test_process_mailslurp(self, mock_get, monkeypatch):
+        """MailSlurp source collects non-CUSTOM group domains only."""
+        monkeypatch.setenv("MAILSLURP_API_KEY", "ms_test")
+        gen = disposableHostGenerator()
+        mock_get.return_value = type(
+            "R",
+            (),
+            {
+                "json": lambda s: {
+                    "domainGroups": [
+                        {"label": "DEFAULT", "domains": [{"domainName": "MailSlurp.com", "verified": True, "domainType": "SMTP_DOMAIN"}]},
+                        {
+                            "label": "DOMAIN_POOL",
+                            "domains": [{"domainName": "mailslurp.xyz", "verified": True, "domainType": "HTTP_INBOX"}, {"domainName": "mailslurp.com"}],
+                        },
+                        {"label": "CUSTOM", "domains": [{"domainName": "customer-example.com", "verified": True, "domainType": "HTTP_INBOX"}]},
+                        {"label": "DOMAIN_POOL", "domains": [{"domainName": 42}, {"nope": True}, "not-a-dict", {"domainName": "zazamail.link"}]},
+                    ]
+                }
+            },
+        )()
+        assert gen._processMailSlurp() == ["mailslurp.com", "mailslurp.xyz", "zazamail.link"]
+
+    @patch("disposablehosts.generator.httpx.get")
+    def test_process_mailslurp_failure(self, mock_get, monkeypatch):
+        """MailSlurp source returns None on failure, bad payload or CUSTOM-only groups."""
+        monkeypatch.setenv("MAILSLURP_API_KEY", "ms_test")
+        gen = disposableHostGenerator()
+        mock_get.side_effect = Exception("boom")
+        assert gen._processMailSlurp() is None
+        mock_get.side_effect = None
+        mock_get.return_value = type("R", (), {"json": lambda s: {"message": "Unauthorized"}})()
+        assert gen._processMailSlurp() is None
+        mock_get.return_value = type(
+            "R", (), {"json": lambda s: {"domainGroups": [{"label": "CUSTOM", "domains": [{"domainName": "customer-example.com"}]}]}}
+        )()
+        assert gen._processMailSlurp() is None
+
+    def test_mailslurp_source_requires_api_key(self, monkeypatch):
+        """MailSlurp source is only registered when MAILSLURP_API_KEY is set."""
+        monkeypatch.delenv("MAILSLURP_API_KEY", raising=False)
+        gen = disposableHostGenerator()
+        assert not any(s.get("src") == "MailSlurp" for s in gen.sources)
+        monkeypatch.setenv("MAILSLURP_API_KEY", "ms_test")
+        gen2 = disposableHostGenerator()
+        assert any(s.get("src") == "MailSlurp" for s in gen2.sources)

@@ -27,4 +27,5 @@ jobs:
       - name: Run script
         env:
           DUSTMAIL_API_KEY: ${{ secrets.DUSTMAIL_API_KEY }}
+          MAILSLURP_API_KEY: ${{ secrets.MAILSLURP_API_KEY }}
         run: uv run ./disposable.py --source-map --mx-fingerprinting --skip-scrape --skip-src 'Tempmailo'
