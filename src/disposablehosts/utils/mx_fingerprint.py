@@ -177,6 +177,14 @@ def match_mx_fingerprints(endpoints: Iterable[MXEndpoint], fingerprints: Iterabl
     return matches
 
 
+def _resolve_a_addresses(host: str, cache_key: Any) -> list[str]:
+    """Collect the IPv4 addresses of a host, empty list on any failure."""
+    address_response = resolve_DNS_cached(host, dns.rdatatype.A, cache_key)
+    if isinstance(address_response, str) or not address_response:
+        return []
+    return [record.address for record in address_response if getattr(record, "address", None)]
+
+
 def fetch_mx_endpoints(
     domain: str,
     nameservers: Optional[list[str]] = None,
@@ -185,30 +193,36 @@ def fetch_mx_endpoints(
 ) -> Tuple[str, tuple[MXEndpoint, ...]]:
     """Resolve MX hostnames and their IPv4 addresses for a domain.
 
-    This intentionally does not use the wildcard-MX fallback from ``fetch_MX``:
-    fingerprint attribution should describe the actual MX records of the exact
-    candidate domain.
+    Mail routing does not require explicit MX records: with no MX defined,
+    the domain itself becomes the implicit mail endpoint and receives mail
+    at its A record addresses (RFC 5321 sec. 5.1). The fallback applies only
+    to definitive "no MX defined" answers - transient resolution failures
+    leave routing unknown and yield no endpoints. Null-MX domains (RFC 7505)
+    explicitly accept no mail and never fall back. The wildcard-MX probe of
+    ``fetch_MX`` intentionally stays unused: fingerprint attribution should
+    describe the actual records of the exact candidate domain.
     """
     if resolver_timeout is None:
         resolver_timeout = 20
     cache_key = (tuple(nameservers) if nameservers else None, dnsport, resolver_timeout)
     response = resolve_DNS_cached(domain, dns.rdatatype.MX, cache_key)
-    if isinstance(response, str) or not response or not response.rrset:
+
+    if isinstance(response, str):
+        if response not in ("no answer section", "resolved but no entry"):
+            return domain, ()
+    elif response and response.rrset:
+        endpoints = []
+        for record in response.rrset:
+            host = normalize_hostname(record.exchange.to_text())
+            if host in {"", ".", "localhost"}:
+                continue
+            endpoints.append(MXEndpoint(host, frozenset(_resolve_a_addresses(host, cache_key))))
+        return domain, tuple(sorted(endpoints, key=lambda endpoint: endpoint.host))
+    else:
         return domain, ()
 
-    endpoints = []
-    for record in response.rrset:
-        host = normalize_hostname(record.exchange.to_text())
-        if host in {"", ".", "localhost"}:
-            continue
-
-        addresses = []
-        address_response = resolve_DNS_cached(host, dns.rdatatype.A, cache_key)
-        if not isinstance(address_response, str) and address_response:
-            for address_record in address_response:
-                address = getattr(address_record, "address", None)
-                if address:
-                    addresses.append(address)
-        endpoints.append(MXEndpoint(host, frozenset(addresses)))
-
-    return domain, tuple(sorted(endpoints, key=lambda endpoint: endpoint.host))
+    # Implicit MX: the domain itself is the mail endpoint (RFC 5321 sec. 5.1)
+    addresses = _resolve_a_addresses(domain, cache_key)
+    if not addresses:
+        return domain, ()
+    return domain, (MXEndpoint(normalize_hostname(domain), frozenset(addresses)),)
