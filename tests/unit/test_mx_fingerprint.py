@@ -145,6 +145,32 @@ class TestGeneratorMXFingerprinting:
         mock_fetch.assert_not_called()
         assert gen.mx_fingerprint_matches == {}
 
+    @patch("disposablehosts.generator.fetch_mx_endpoints")
+    def test_skip_src_run_still_fingerprints(self, mock_fetch, tmp_path):
+        """--skip-src shapes production runs permanently and must not block scanning."""
+        fp_file = _fingerprints(tmp_path, {"jabmag.com": {"mx_hosts": ["mail.jabmag.com"]}})
+        gen = disposableHostGenerator(
+            {"mx_fingerprinting": True, "mx_fingerprint_file": fp_file, "skip_src": ["Tempmailo"]},
+            out_file=str(tmp_path / "domains"),
+        )
+        gen.domains = {"member-example.com"}
+        mock_fetch.return_value = ("member-example.com", _match("mail.jabmag.com"))
+        gen._apply_mx_fingerprinting()
+        assert gen.mx_fingerprint_matches == {"member-example.com": {"jabmag.com"}}
+
+    @patch("disposablehosts.generator.fetch_mx_endpoints")
+    def test_skip_scrape_run_still_fingerprints(self, mock_fetch, tmp_path):
+        """--skip-scrape shapes production runs permanently and must not block scanning."""
+        fp_file = _fingerprints(tmp_path, {"jabmag.com": {"mx_hosts": ["mail.jabmag.com"]}})
+        gen = disposableHostGenerator(
+            {"mx_fingerprinting": True, "mx_fingerprint_file": fp_file, "skip_scrape": True},
+            out_file=str(tmp_path / "domains"),
+        )
+        gen.domains = {"member-example.com"}
+        mock_fetch.return_value = ("member-example.com", _match("mail.jabmag.com"))
+        gen._apply_mx_fingerprinting()
+        assert gen.mx_fingerprint_matches == {"member-example.com": {"jabmag.com"}}
+
 
 class TestDomainHistoryEmptyReconcile:
     """A successfully reconciled empty source retires its previous rows."""
