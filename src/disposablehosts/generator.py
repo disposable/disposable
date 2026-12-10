@@ -247,6 +247,9 @@ class disposableHostGenerator:
         if os.environ.get("DUSTMAIL_API_KEY"):
             self.sources.append({"type": "custom", "src": "Dustmail", "retain": True})
 
+        if os.environ.get("MAILSLURP_API_KEY"):
+            self.sources.append({"type": "custom", "src": "MailSlurp", "retain": True})
+
         if os.environ.get("FLARESOLVERR_URL"):
             self.sources.append({"type": "custom", "src": "TempMailOrg", "scrape": True, "retain": True})
 
@@ -1084,6 +1087,42 @@ class disposableHostGenerator:
             return [d for d in res.get("meta", {}).get("available_domains", []) if d]
         except Exception as e:
             logging.warning("Failed to fetch dustmail.net domains: %s", e)
+            return None
+
+    def _processMailSlurp(self) -> Optional[List[str]]:
+        """Fetch the provider-owned domain pool of mailslurp.com (requires MAILSLURP_API_KEY).
+
+        GET https://api.mailslurp.com/domains/mailslurp-domains is documented as
+        listing "all MailSlurp domains used with non-custom email addresses" and
+        returns ``{"domainGroups": [{"label": ..., "domains": [{"domainName": ...}]}]}``
+        with group labels DEFAULT, DOMAIN_POOL and CUSTOM. Only non-CUSTOM
+        groups are collected: custom domains are customer-linked and must never
+        be treated as disposable. The pool grows over time (zazamail.link,
+        slurpbox.link, slurpinbox.com were registered through 2026), so the
+        source is retained to keep rotated-out members covered.
+
+        Returns:
+            Sorted list of provider pool domains, or None on failure.
+        """
+        try:
+            res = httpx.get(
+                "https://api.mailslurp.com/domains/mailslurp-domains",
+                headers={"x-api-key": os.environ["MAILSLURP_API_KEY"]},
+                timeout=15,
+            ).json()
+            if not isinstance(res, dict) or not isinstance(res.get("domainGroups"), list):
+                logging.warning("mailslurp mailslurp-domains returned unexpected payload")
+                return None
+            domains = set()
+            for group in res["domainGroups"]:
+                if not isinstance(group, dict) or group.get("label") == "CUSTOM" or not isinstance(group.get("domains"), list):
+                    continue
+                for entry in group["domains"]:
+                    if isinstance(entry, dict) and isinstance(entry.get("domainName"), str):
+                        domains.add(entry["domainName"].lower())
+            return sorted(domains) or None
+        except Exception as e:
+            logging.warning("Failed to fetch mailslurp.com domains: %s", e)
             return None
 
     def _processAdGuardTempMail(self) -> Optional[List[str]]:
