@@ -980,26 +980,40 @@ class disposableHostGenerator:
                 headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0"},
                 timeout=15,
             ).json()
-            data = res.get("data") if isinstance(res, dict) else None
-            if not isinstance(data, dict) or not isinstance(data.get("domains"), list):
-                logging.warning("chatgpt.org.uk /api/domains/public returned unexpected payload")
-                return None
-            domains = {
-                str(e["domain_name"]).lower()
-                for e in data["domains"]
-                if isinstance(e, dict) and e.get("is_active") and e.get("visibility") == "public" and isinstance(e.get("domain_name"), str)
-            }
-            excluded = set()
-            for sub in data.get("subdomains") or []:
-                if not isinstance(sub, dict):
-                    continue
-                domains.update(str(c).lower() for c in sub.get("children") or [] if isinstance(c, str))
-                excluded.update(str(e).lower() for e in sub.get("exclusions") or [])
-            domains -= excluded
-            return sorted(d for d in domains if not d.endswith(".arpa")) or None
+            return self._gptmail_pool_domains(res)
         except Exception as e:
             logging.warning("Failed to fetch chatgpt.org.uk domains: %s", e)
             return None
+
+    @staticmethod
+    def _gptmail_pool_entry(entry: Any) -> Optional[str]:
+        """Normalize one ``data.domains`` entry to a public pool domain."""
+        if isinstance(entry, dict) and entry.get("is_active") and entry.get("visibility") == "public" and isinstance(entry.get("domain_name"), str):
+            return entry["domain_name"].lower()
+        return None
+
+    def _gptmail_pool_domains(self, res: Any) -> Optional[List[str]]:
+        """Parse the /api/domains/public payload into pool domain names.
+
+        Collects active ``data.domains`` entries plus ``subdomains[].children``
+        hostnames (additional mail hosts under non-wildcard domains), minus
+        ``exclusions`` and ``.arpa`` junk names.
+
+        Returns:
+            Sorted list of pool domains, or None on unexpected payload.
+        """
+        data = res.get("data") if isinstance(res, dict) else None
+        if not isinstance(data, dict) or not isinstance(data.get("domains"), list):
+            logging.warning("chatgpt.org.uk /api/domains/public returned unexpected payload")
+            return None
+        domains = {d for d in (self._gptmail_pool_entry(e) for e in data["domains"]) if d}
+        excluded = set()
+        for sub in data.get("subdomains") or []:
+            if not isinstance(sub, dict):
+                continue
+            domains.update(str(c).lower() for c in sub.get("children") or [] if isinstance(c, str))
+            excluded.update(str(e).lower() for e in sub.get("exclusions") or [])
+        return sorted(d for d in domains - excluded if not d.endswith(".arpa")) or None
 
     def _processFiveMinMail(self) -> Optional[List[str]]:
         """Sample the address pool of 5minmail.com.
