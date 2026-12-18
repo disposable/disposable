@@ -104,6 +104,7 @@ class disposableHostGenerator:
         {"type": "custom", "src": "TmpAl", "retain": True},
         {"type": "custom", "src": "Boomlify", "retain": True},
         {"type": "custom", "src": "TempmailFish", "retain": True},
+        {"type": "custom", "src": "GPTMail", "retain": True},
         {"type": "custom", "src": "FiveMinMail", "scrape": True, "retain": True},
         {"type": "custom", "src": "Mailper", "retain": True},
         {"type": "custom", "src": "KukuLu", "retain": True},
@@ -955,6 +956,64 @@ class disposableHostGenerator:
         except Exception as e:
             logging.warning("Failed to fetch tempmail.fish domains: %s", e)
             return None
+
+    def _processGPTMail(self) -> Optional[List[str]]:
+        """Fetch the public domain pool of GPTMail (mail.chatgpt.org.uk).
+
+        The temp-mail service exposes its pool unauthenticated via
+        GET https://mail.chatgpt.org.uk/api/domains/public - a JSON object
+        with ``data.domains`` (``domain_name`` plus is_active/visibility)
+        and ``data.subdomains`` (per-domain ``children``/``exclusions``
+        hostnames). Pool membership requires pointing MX at
+        email.chatgpt.org.uk (also reachable as email.gravityengine.cc),
+        which the provider verifies. Entries rotate and anyone may submit
+        domains - including free-DDNS subdomains and junk like reverse-DNS
+        zones - so ``.arpa`` names are dropped and the source is retained
+        to keep rotated-out members covered.
+
+        Returns:
+            Sorted list of public pool domains, or None on failure.
+        """
+        try:
+            res = httpx.get(
+                "https://mail.chatgpt.org.uk/api/domains/public",
+                headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0"},
+                timeout=15,
+            ).json()
+            return self._gptmail_pool_domains(res)
+        except Exception as e:
+            logging.warning("Failed to fetch chatgpt.org.uk domains: %s", e)
+            return None
+
+    @staticmethod
+    def _gptmail_pool_entry(entry: Any) -> Optional[str]:
+        """Normalize one ``data.domains`` entry to a public pool domain."""
+        if isinstance(entry, dict) and entry.get("is_active") and entry.get("visibility") == "public" and isinstance(entry.get("domain_name"), str):
+            return entry["domain_name"].lower()
+        return None
+
+    def _gptmail_pool_domains(self, res: Any) -> Optional[List[str]]:
+        """Parse the /api/domains/public payload into pool domain names.
+
+        Collects active ``data.domains`` entries plus ``subdomains[].children``
+        hostnames (additional mail hosts under non-wildcard domains), minus
+        ``exclusions`` and ``.arpa`` junk names.
+
+        Returns:
+            Sorted list of pool domains, or None on unexpected payload.
+        """
+        data = res.get("data") if isinstance(res, dict) else None
+        if not isinstance(data, dict) or not isinstance(data.get("domains"), list):
+            logging.warning("chatgpt.org.uk /api/domains/public returned unexpected payload")
+            return None
+        domains = {d for d in (self._gptmail_pool_entry(e) for e in data["domains"]) if d}
+        excluded = set()
+        for sub in data.get("subdomains") or []:
+            if not isinstance(sub, dict):
+                continue
+            domains.update(str(c).lower() for c in sub.get("children") or [] if isinstance(c, str))
+            excluded.update(str(e).lower() for e in sub.get("exclusions") or [])
+        return sorted(d for d in domains - excluded if not d.endswith(".arpa")) or None
 
     def _processFiveMinMail(self) -> Optional[List[str]]:
         """Sample the address pool of 5minmail.com.

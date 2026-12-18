@@ -783,6 +783,58 @@ class TestCustomSources:
         mock_get.return_value = type("R", (), {"json": lambda s: [{"domain": "coo***er.com", "isPremium": True}]})()
         assert gen._processTempmailFish() is None
 
+    @patch("disposablehosts.generator.httpx.get")
+    def test_process_gptmail(self, mock_get):
+        """GPTMail source reads the public pool, merges subdomains and drops junk."""
+        gen = disposableHostGenerator()
+        mock_get.return_value = type(
+            "R",
+            (),
+            {
+                "json": lambda s: {
+                    "success": True,
+                    "data": {
+                        "mx_target": "email.chatgpt.org.uk",
+                        "domains": [
+                            {"domain_name": "InletSwift.bond", "is_active": 1, "visibility": "public"},
+                            {"domain_name": "calmstone.cyou", "is_active": 1, "visibility": "public"},
+                            {"domain_name": "retired.bond", "is_active": 0, "visibility": "public"},
+                            {"domain_name": "member-only.bond", "is_active": 1, "visibility": "members"},
+                            {"domain_name": "5.2.5.ip6.arpa", "is_active": 1, "visibility": "public"},
+                            {"domain_name": 42, "is_active": 1, "visibility": "public"},
+                            {"is_active": 1, "visibility": "public"},
+                            "not-a-dict",
+                        ],
+                        "subdomains": [
+                            {
+                                "domain": "inletswift.bond",
+                                "wildcard": True,
+                                "children": ["MX.InletSwift.bond", "excluded.inletswift.bond"],
+                                "exclusions": ["excluded.inletswift.bond"],
+                            },
+                            {"domain": "calmstone.cyou", "wildcard": True, "children": [], "exclusions": []},
+                            "not-a-dict",
+                        ],
+                    },
+                }
+            },
+        )()
+        assert gen._processGPTMail() == ["calmstone.cyou", "inletswift.bond", "mx.inletswift.bond"]
+
+    @patch("disposablehosts.generator.httpx.get")
+    def test_process_gptmail_failure(self, mock_get):
+        """GPTMail source returns None on failure, bad payload or empty pool."""
+        gen = disposableHostGenerator()
+        mock_get.side_effect = Exception("boom")
+        assert gen._processGPTMail() is None
+        mock_get.side_effect = None
+        mock_get.return_value = type("R", (), {"json": lambda s: {"error": "x"}})()
+        assert gen._processGPTMail() is None
+        mock_get.return_value = type(
+            "R", (), {"json": lambda s: {"success": True, "data": {"domains": [{"domain_name": "member-only.bond", "is_active": 1, "visibility": "members"}]}}}
+        )()
+        assert gen._processGPTMail() is None
+
     @patch("disposablehosts.generator.httpx.post")
     def test_process_fiveminmail(self, mock_post):
         """FiveMinMail source extracts the domain from a generated address."""
