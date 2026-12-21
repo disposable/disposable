@@ -120,3 +120,5 @@ waroengin.com
 it.com
 # expires on: 2027-02-04
 dejavu.moe
+# expires on: 2027-02-19
+ybb.ne.jp
