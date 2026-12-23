@@ -122,3 +122,5 @@ it.com
 dejavu.moe
 # expires on: 2027-02-19
 ybb.ne.jp
+# expires on: 2027-02-21
+alloggio.com.au
