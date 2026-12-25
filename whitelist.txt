@@ -124,3 +124,5 @@ dejavu.moe
 ybb.ne.jp
 # expires on: 2027-02-21
 alloggio.com.au
+# expires on: 2027-02-23
+headstrong.de
