@@ -126,3 +126,5 @@ ybb.ne.jp
 alloggio.com.au
 # expires on: 2027-02-23
 headstrong.de
+# expires on: 2027-02-27
+completeiq.com
