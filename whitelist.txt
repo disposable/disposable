@@ -128,3 +128,9 @@ alloggio.com.au
 headstrong.de
 # expires on: 2027-02-27
 completeiq.com
+# expires on: 2027-03-01
+spkron.com
+# expires on: 2027-03-01
+tomvle.com
+# expires on: 2027-03-01
+jerrsha.com
