@@ -30,8 +30,8 @@ body:
     id: domain
     attributes:
       label: Domain name
-      description: The domain you want removed from the blocklist.
-      placeholder: example.com
+      description: One or more domains you want removed from the blocklist, separated by commas.
+      placeholder: example.com, example.org
     validations:
       required: true
 

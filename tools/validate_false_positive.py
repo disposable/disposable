@@ -5,6 +5,7 @@ import argparse
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
 from urllib.request import urlopen
 
 
@@ -18,6 +19,30 @@ def parse_section(body: str, heading: str) -> str:
     if match:
         return match.group(1).strip()
     return ""
+
+
+DOMAIN_PATTERN = re.compile(
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class DomainResult:
+    domain: str
+    found: bool
+    actual_sources: tuple[str, ...]
+    has_managed_source: bool
+
+
+def parse_domains(value: str) -> list[str]:
+    """Parse one or more domains from the issue's domain field."""
+    domains = []
+    for candidate in re.split(r"[,;\s]+", value):
+        domain = candidate.strip().strip("`*_<>[](){}").rstrip(".").lower()
+        if domain and DOMAIN_PATTERN.fullmatch(domain) and domain not in domains:
+            domains.append(domain)
+    return domains
 
 
 def get_managed_sources(generator_path: str) -> set:
@@ -43,16 +68,32 @@ def fetch_lines(url: str) -> set[str]:
         return {line.decode("utf-8").strip() for line in response}
 
 
-def format_source_line(url: str) -> str:
-    """Format a source URL as a markdown line with optional GitHub issue link."""
+def format_source(url: str) -> str:
+    """Format a source URL as markdown with an optional GitHub issue link."""
     if url.startswith("https://raw.githubusercontent.com/"):
         parts = url.split("/")
         user, repo, branch = parts[3], parts[4], parts[5]
         file_path = "/".join(parts[6:])
         blob_url = f"https://github.com/{user}/{repo}/blob/{branch}/{file_path}"
         issue_url = f"https://github.com/{user}/{repo}/issues/new"
-        return f"- [{user}/{repo}/{file_path}]({blob_url}) ([report false positive to source]({issue_url}))"
-    return f"- [{url}]({url})"
+        return f"[{user}/{repo}/{file_path}]({blob_url}) ([report false positive to source]({issue_url}))"
+    return f"[{url}]({url})"
+
+
+def fetch_domain_sources(url: str, domains: list[str]) -> dict[str, list[str]]:
+    """Fetch source mappings for the requested domains."""
+    wanted = set(domains)
+    sources = {domain: [] for domain in domains}
+    if not wanted:
+        return sources
+
+    with urlopen(url) as response:
+        for line in response:
+            line = line.decode("utf-8").strip()
+            src, separator, domain = line.rpartition(":")
+            if separator and domain in wanted and src not in sources[domain]:
+                sources[domain].append(src)
+    return sources
 
 
 def validate(
@@ -60,68 +101,75 @@ def validate(
     source_map_url: str,
     generator_path: str,
     issue_body: str,
-) -> tuple[bool, bool, str, str, list[str]]:
+) -> tuple[list[DomainResult], str]:
     """
     Validate a false-positive report.
 
     Returns:
-        domain_found: whether the domain is in the blocklist
-        has_managed_source: whether any source for the domain is managed by this repo
-        domain: the parsed domain name
+        domain_results: validation results for each parsed domain
         claimed_source: the parsed claimed source URL
-        actual_sources: list of actual source URLs for the domain
     """
-    domain = parse_section(issue_body, "Domain name")
+    domains = parse_domains(parse_section(issue_body, "Domain name"))
     claimed_source = parse_section(issue_body, "Source list")
 
-    domains = fetch_lines(domains_url)
-    domain_found = domain in domains
-
-    actual_sources = []
-    if domain_found:
-        with urlopen(source_map_url) as response:
-            for line in response:
-                line = line.decode("utf-8").strip()
-                if line.endswith(f":{domain}"):
-                    src = line.rsplit(":", 1)[0]
-                    if src not in actual_sources:
-                        actual_sources.append(src)
-
+    blocklisted_domains = fetch_lines(domains_url)
+    listed_domains = [domain for domain in domains if domain in blocklisted_domains]
+    source_map = fetch_domain_sources(source_map_url, listed_domains)
     managed_sources = get_managed_sources(generator_path)
-    has_managed_source = any(src in managed_sources for src in actual_sources)
 
-    return domain_found, has_managed_source, domain, claimed_source, actual_sources
+    results = []
+    for domain in domains:
+        actual_sources = source_map.get(domain, [])
+        results.append(
+            DomainResult(
+                domain=domain,
+                found=domain in blocklisted_domains,
+                actual_sources=tuple(actual_sources),
+                has_managed_source=any(src in managed_sources for src in actual_sources),
+            )
+        )
+
+    return results, claimed_source
 
 
-def build_comment(
-    domain_found: bool,
-    has_managed_source: bool,
-    domain: str,
-    claimed_source: str,
-    actual_sources: list[str],
-) -> str:
+def format_domain_result(result: DomainResult) -> str:
+    """Format one domain's validation result."""
+    if not result.found:
+        return f"- `{result.domain}`: not currently listed"
+
+    source_kind = "managed" if result.has_managed_source else "external"
+    sources = ", ".join(format_source(src) for src in result.actual_sources) or "_No sources found._"
+    return f"- `{result.domain}`: {source_kind} source(s): {sources}"
+
+
+def build_comment(results: list[DomainResult], claimed_source: str) -> str:
     """Build the appropriate comment based on validation results."""
-    sources_block = "\n".join(format_source_line(src) for src in actual_sources) if actual_sources else "_No sources found._"
+    domains_text = ", ".join(f"**{result.domain}**" for result in results)
+    domain_found = any(result.found for result in results)
 
     if not domain_found:
         return (
             f"Thank you for your message!\n\n"
             f"To confirm the status of your domain, please use the following lookup link:\n"
             f"https://disposable.github.io/disposable-email-domains/lookup\n\n"
-            f"Your domain **{domain}** does not appear to be currently listed in our blocklist.\n\n"
+            f"Your domain(s) {domains_text} do not appear to be currently listed in our blocklist.\n\n"
             f"This issue will remain closed. Please reply to this ticket if you need it reopened."
         )
+
+    results_block = "\n".join(format_domain_result(result) for result in results)
+    has_managed_source = any(result.has_managed_source for result in results if result.found)
 
     if not has_managed_source:
         return (
             f"Thank you for your message!\n\n"
             f"To confirm the status of your domain, please use the following lookup link:\n"
             f"https://disposable.github.io/disposable-email-domains/lookup\n\n"
-            f"Your domain **{domain}** is listed from the following external source(s). "
-            f"We are an aggregator and do **not** manage these sources. "
-            f"To have your domain removed, you must report the false positive to each source directly:\n\n"
-            f"{sources_block}\n\n"
-            f"Once the source(s) remove your domain, it will automatically disappear from our list at the next update.\n\n"
+            f"Domain result(s):\n\n"
+            f"{results_block}\n\n"
+            f"Listed domains are sourced externally. We are an aggregator and do **not** manage these sources. "
+            f"To have a domain removed, you must report the false positive to each source directly. "
+            f"Domains marked as not currently listed need no action.\n\n"
+            f"Once the source(s) remove a domain, it will automatically disappear from our list at the next update.\n\n"
             f"If the listing is actively hurting you (e.g. mail delivery being rejected), we can add the domain "
             f"to our whitelist temporarily while upstream removal is pending - entries carry an expiry date, "
             f"so it is a bridge, not a permanent fix. Reply to this issue if you want that.\n\n"
@@ -130,11 +178,11 @@ def build_comment(
 
     return (
         f"✅ Validation passed\n\n"
-        f"- **Domain**: {domain}\n"
+        f"- **Domain(s)**: {domains_text}\n"
         f"- **Claimed source**: {claimed_source or '(not provided)'}\n"
-        f"- **Actual source(s)**:\n\n"
-        f"{sources_block}\n\n"
-        f"This domain is listed from a source managed by this repository. "
+        f"- **Result(s)**:\n\n"
+        f"{results_block}\n\n"
+        f"At least one domain is listed from a source managed by this repository. "
         f"A maintainer will review this request."
     )
 
@@ -175,19 +223,19 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    domain_found, has_managed_source, domain, claimed_source, actual_sources = validate(
+    results, claimed_source = validate(
         args.domains_url,
         args.source_map_url,
         args.generator_file,
         args.issue_body,
     )
 
-    if not domain:
+    if not results:
         print("Could not parse domain from issue body; skipping validation.")
         sys.exit(0)
 
-    comment = build_comment(domain_found, has_managed_source, domain, claimed_source, actual_sources)
-    if domain_found and has_managed_source:
+    comment = build_comment(results, claimed_source)
+    if any(result.found and result.has_managed_source for result in results):
         post_comment(args.issue_number, comment)
     else:
         close_issue(args.issue_number, comment)
