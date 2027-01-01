@@ -1,5 +1,6 @@
 """Main disposable email domain generator class."""
 
+import base64
 import concurrent.futures
 import datetime
 import hashlib
@@ -13,6 +14,8 @@ from urllib.parse import urlparse
 
 import httpx
 import tldextract
+from cryptography.hazmat.primitives import padding
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from websocket import create_connection
 
 from .constants import (
@@ -107,6 +110,7 @@ class disposableHostGenerator:
         {"type": "custom", "src": "GPTMail", "retain": True},
         {"type": "custom", "src": "FiveMinMail", "scrape": True, "retain": True},
         {"type": "custom", "src": "Mailper", "retain": True},
+        {"type": "custom", "src": "FakemailApp", "retain": True},
         {"type": "custom", "src": "KukuLu", "retain": True},
         {"type": "custom", "src": "OnetimeMail", "scrape": True, "retain": True},
         {"type": "custom", "src": "FifteenQM", "scrape": True, "retain": True},
@@ -1069,6 +1073,52 @@ class disposableHostGenerator:
             return sorted(domains) or None
         except Exception as e:
             logging.warning("Failed to fetch mailper.com domains: %s", e)
+            return None
+
+    @staticmethod
+    def _fakemail_app_token() -> str:
+        """Build the fakemail.app bearer token used by the Android app."""
+        marker = "Y2hhbWVfaHR0ZDE="
+        device_id = hashlib.sha256(os.urandom(16)).hexdigest()
+        payload = f"{marker}|{int(time.time() * 1000)}|{device_id}".encode("utf-8")
+        key = b"bulubulu321".ljust(32, b"0")
+        iv = os.urandom(16)
+
+        padder = padding.PKCS7(128).padder()
+        plaintext = padder.update(payload) + padder.finalize()
+        encryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor()
+        ciphertext = encryptor.update(plaintext) + encryptor.finalize()
+        return base64.b64encode(iv + ciphertext).decode("ascii")
+
+    def _processFakemailApp(self) -> Optional[List[str]]:
+        """Fetch the rotating domain pool of fakemail.app.
+
+        The Android app exposes its current mailbox domains through
+        GET /v1/api/inbox/domains. Requests need a bearer token built from the
+        app-embedded AES key plus an arbitrary sha256 device id; no account or
+        mailbox is created. Pool members rotate, so this source is retained.
+
+        Returns:
+            Sorted list of current pool domains, or None on failure.
+        """
+        try:
+            res = httpx.get(
+                "https://fakemail.app/v1/api/inbox/domains",
+                headers={
+                    "Authorization": f"Bearer {self._fakemail_app_token()}",
+                    "Referer": "App",
+                    "Accept": "application/json",
+                    "User-Agent": "Dart/3.14 (dart:io)",
+                },
+                timeout=15,
+            ).json()
+            if not isinstance(res, dict) or res.get("ok") is not True or not isinstance(res.get("domains"), list):
+                logging.warning("fakemail.app /inbox/domains returned unexpected payload: %s", res)
+                return None
+            domains = {str(e["domain"]).lower() for e in res["domains"] if isinstance(e, dict) and isinstance(e.get("domain"), str)}
+            return sorted(domains) or None
+        except Exception as e:
+            logging.warning("Failed to fetch fakemail.app domains: %s", e)
             return None
 
     def _fakemail_generator_domains(self, base_url: str) -> Optional[List[str]]:

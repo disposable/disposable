@@ -16,6 +16,7 @@ dependencies = [
   "httpx[http2]>=0.28.1,<0.29.0",
   "duckdb>=2.0.1,<3",
   "pytz>=2024.1,<2030",
+  "cryptography>=51.0.1,<52",
 ]
 
 [project.scripts]
@@ -23,6 +24,9 @@ disposable = "disposablehosts:main"
 
 [tool.uv]
 package = true
+constraint-dependencies = [
+    "pycparser>=3.12,<3.13",
+]
 
 [build-system]
 requires = ["hatchling"]

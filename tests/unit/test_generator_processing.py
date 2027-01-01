@@ -873,6 +873,68 @@ class TestCustomSources:
         mock_post.return_value = type("R", (), {"json": lambda s: {"data": {"publicDomains": []}}})()
         assert gen._processMailper() is None
 
+    @patch("disposablehosts.generator.time.time", return_value=1700000000.0)
+    @patch("disposablehosts.generator.os.urandom")
+    def test_fakemail_app_token(self, mock_urandom, _mock_time):
+        """FakemailApp token carries marker, timestamp and sha256 device id."""
+        import base64
+        import hashlib
+
+        from cryptography.hazmat.primitives import padding
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+        mock_urandom.side_effect = [b"\x01" * 16, b"\x02" * 16]
+        token = disposableHostGenerator._fakemail_app_token()
+        raw = base64.b64decode(token)
+
+        decryptor = Cipher(algorithms.AES(b"bulubulu321".ljust(32, b"0")), modes.CBC(raw[:16])).decryptor()
+        padded = decryptor.update(raw[16:]) + decryptor.finalize()
+        unpadder = padding.PKCS7(128).unpadder()
+        payload = unpadder.update(padded) + unpadder.finalize()
+
+        device_id = hashlib.sha256(b"\x01" * 16).hexdigest()
+        assert raw[:16] == b"\x02" * 16
+        assert payload == f"Y2hhbWVfaHR0ZDE=|1700000000000|{device_id}".encode()
+
+    @patch.object(disposableHostGenerator, "_fakemail_app_token", return_value="tok")
+    @patch("disposablehosts.generator.httpx.get")
+    def test_process_fakemail_app(self, mock_get, _mock_token):
+        """FakemailApp source reads current pool domains from the app API."""
+        gen = disposableHostGenerator()
+        mock_get.return_value = type(
+            "R",
+            (),
+            {
+                "json": lambda s: {
+                    "ok": True,
+                    "domains": [
+                        {"domain": "Anowt.com", "type": "sistema", "premium": False},
+                        {"domain": "tzail.com", "type": "sistema", "premium": False},
+                        {"domain": 42},
+                        {"nodomain": True},
+                        "not-a-dict",
+                    ],
+                }
+            },
+        )()
+        assert gen._processFakemailApp() == ["anowt.com", "tzail.com"]
+        headers = mock_get.call_args[1]["headers"]
+        assert headers["Authorization"] == "Bearer tok"
+        assert headers["Referer"] == "App"
+        assert headers["User-Agent"] == "Dart/3.14 (dart:io)"
+
+    @patch("disposablehosts.generator.httpx.get")
+    def test_process_fakemail_app_failure(self, mock_get):
+        """FakemailApp source returns None on request failure or bad payload."""
+        gen = disposableHostGenerator()
+        mock_get.side_effect = Exception("boom")
+        assert gen._processFakemailApp() is None
+        mock_get.side_effect = None
+        mock_get.return_value = type("R", (), {"json": lambda s: {"ok": False, "errorType": "Unknow"}})()
+        assert gen._processFakemailApp() is None
+        mock_get.return_value = type("R", (), {"json": lambda s: {"ok": True, "domains": []}})()
+        assert gen._processFakemailApp() is None
+
     @patch("disposablehosts.generator.httpx.get")
     @patch("disposablehosts.generator.remoteData.fetch_http")
     def test_process_fakemail_generator(self, mock_fetch, mock_get):
